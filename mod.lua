@@ -26,8 +26,6 @@ if RequiredScript == "lib/managers/player/snipergrazedamage" then
 		local upgrade_value = managers.player:upgrade_value("snp", "graze_damage")
 		local sentry_mask = managers.slot:get_mask("sentry_gun")
 		local ally_mask = managers.slot:get_mask("all_criminals")
-		local enemy_mask = managers.slot:get_mask("enemies")
-		local geometry_mask = managers.slot:get_mask("bullet_blank_impact_targets")
 		local hit_enemies = {}
 		local ignored_enemies = {}
 
@@ -58,8 +56,6 @@ if RequiredScript == "lib/managers/player/snipergrazedamage" then
 				upgrade_value.radius,
 				num_bounces,
 				ignored_enemies,
-				enemy_mask,
-				geometry_mask,
 				player_unit,
 				weapon_unit
 			)
@@ -67,21 +63,44 @@ if RequiredScript == "lib/managers/player/snipergrazedamage" then
 
 	end
 
-	function SniperGrazeDamage:find_closest_hit(from_pos, damage, radius, num_bounces, ignored_enemies, enemy_mask, geometry_mask, player_unit, weapon_unit)
+	function SniperGrazeDamage:find_closest_hit(from_pos, damage, radius, num_bounces, ignored_enemies, player_unit, weapon_unit)
+		if num_bounces <= 0 then
+			return
+		end
+
 		DelayedCalls:Add("grazehit" .. tostring(from_pos), 0.05, function()
+			local geometry_mask = managers.slot:get_mask("bullet_blank_impact_targets")
 			local closest_unit, closest_dis_sq = nil, math.huge
-			local units = World:find_units_quick("sphere", from_pos, radius, enemy_mask)
+			local function check_unit(unit)
+				if ignored_enemies[unit:key()] then
+					return
+				end
+
+				local anim = unit:anim_data()
+				local is_hostage = anim.hands_back or anim.surrender or anim.hands_tied or getmetatable(unit:character_damage()) == civ_dmg_class
+				if is_hostage then
+					return
+				end
+
+				local dis_sq = mvector3.distance_sq(from_pos, unit:movement():m_head_pos())
+				if dis_sq > closest_dis_sq then
+					return
+				end
+
+				local ray = World:raycast("ray", from_pos, unit:movement():m_head_pos(), "slot_mask", geometry_mask)
+				if ray and ray.unit and (not ray.unit:in_slot(8) or alive(ray.unit:parent())) then
+					return
+				end
+
+				return dis_sq
+			end
+
+			local units = World:find_units_quick("sphere", from_pos, radius, managers.slot:get_mask("enemies"))
 			for _, unit in pairs(units) do
-				if not ignored_enemies[unit:key()] then
-					local anim = unit:anim_data()
-					local is_hostage = anim.hands_back or anim.surrender or anim.hands_tied or getmetatable(unit:character_damage()) == civ_dmg_class
-					if not is_hostage then
-						local dis_sq = mvector3.distance_sq(from_pos, unit:movement():m_head_pos())
-						if dis_sq < closest_dis_sq and not World:raycast("ray", from_pos, unit:movement():m_head_pos(), "slot_mask", geometry_mask, "report") then
-							closest_unit = unit
-							closest_dis_sq = dis_sq
-						end
-					end
+				local dis_sq = check_unit(unit)
+				if dis_sq then
+					closest_unit = unit
+					closest_dis_sq = dis_sq
 				end
 			end
 
@@ -94,6 +113,7 @@ if RequiredScript == "lib/managers/player/snipergrazedamage" then
 			if not trail_length then
 				trail_length = World:effect_manager():get_initial_simulator_var_vector2(trail_effect, trail_ids, simulator_length_ids, size_ids)
 			end
+
 			local to_pos = mvector3.copy(closest_unit:movement():m_head_pos())
 			local trail = World:effect_manager():spawn({
 				effect = trail_effect,
@@ -112,18 +132,12 @@ if RequiredScript == "lib/managers/player/snipergrazedamage" then
 				attack_dir = to_pos - from_pos
 			})
 
-			if num_bounces <= 1 then
-				return
-			end
-
 			self:find_closest_hit(
 				to_pos,
 				damage,
 				radius,
 				num_bounces - 1,
 				ignored_enemies,
-				enemy_mask,
-				geometry_mask,
 				player_unit,
 				weapon_unit
 			)
