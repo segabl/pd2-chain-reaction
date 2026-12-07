@@ -69,6 +69,10 @@ if RequiredScript == "lib/managers/player/snipergrazedamage" then
 		end
 
 		DelayedCalls:Add("grazehit" .. tostring(from_pos), 0.05, function()
+			if not alive(player_unit) then
+				return
+			end
+
 			local geometry_mask = managers.slot:get_mask("bullet_blank_impact_targets")
 			local closest_unit, closest_dis_sq = nil, math.huge
 			local function check_unit(unit)
